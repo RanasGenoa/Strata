@@ -140,7 +140,7 @@ PY
 }
 
 RAW_TSV="${RUN_DIR}/raw.tsv"
-printf "length\trep\twall_s\tprompt_tps\tdecode_tps\tlog_file\n" > "${RAW_TSV}"
+printf "length\trep\twall_s\tprompt_tps\tdecode_tps\tpool_gb\tlog_file\n" > "${RAW_TSV}"
 
 for LEN in ${LENGTHS}; do
   PROMPT_FILE="${PROMPT_DIR}/tokens_${LEN}.txt"
@@ -165,25 +165,22 @@ length, rep, t0, t1, log_path, tsv_path = sys.argv[1:]
 wall = float(t1) - float(t0)
 text = open(log_path, errors="replace").read()
 
-# Parse prompt & decode tok/s from Strata generate/stats output
+# Parse exact prompt, decode tok/s, and CPU pool GB/s from Strata --stats output
 prompt_tps = ""
 decode_tps = ""
-m_p = re.search(r"(?:prefill|prompt)[^0-9\n]*([0-9]+(?:\.[0-9]+)?)\s*tok/s", text, re.I)
+pool_gb = ""
+m_p = re.search(r"^prefill\s+\d+\s+tokens\s+in\s+[0-9.]+\s+ms\s+->\s+([0-9.]+)\s+tok/s", text, re.M)
 if m_p:
     prompt_tps = m_p.group(1)
-m_d = re.findall(r"(?:decode|generated|generation|overall)[^0-9\n]*([0-9]+(?:\.[0-9]+)?)\s*tok/s", text, re.I)
+m_d = re.search(r"^decode\s+\d+\s+tokens\s+in\s+[0-9.]+\s+ms\s+->\s+([0-9.]+)\s+tok/s", text, re.M)
 if m_d:
-    decode_tps = m_d[-1]
-elif not decode_tps:
-    all_tps = re.findall(r"([0-9]+(?:\.[0-9]+)?)\s*tok/s", text)
-    if len(all_tps) >= 2:
-        prompt_tps = prompt_tps or all_tps[0]
-        decode_tps = all_tps[-1]
-    elif len(all_tps) == 1:
-        decode_tps = all_tps[0]
+    decode_tps = m_d.group(1)
+m_gb = re.search(r"^pool multi.*?([0-9.]+)\s+GB/s", text, re.M)
+if m_gb:
+    pool_gb = m_gb.group(1)
 
 with open(tsv_path, "a") as f:
-    f.write(f"{length}\t{rep}\t{wall:.4f}\t{prompt_tps}\t{decode_tps}\t{log_path}\n")
+    f.write(f"{length}\t{rep}\t{wall:.4f}\t{prompt_tps}\t{decode_tps}\t{pool_gb}\t{log_path}\n")
 PY
     fi
   done
@@ -197,11 +194,17 @@ by_len = {}
 with open(tsv_path) as f:
     next(f)
     for line in f:
-        length, rep, wall, ptps, dtps, logf = line.rstrip("\n").split("\t")
-        d = by_len.setdefault(length, {"wall_s": [], "prompt_tps": [], "decode_tps": []})
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) == 7:
+            length, rep, wall, ptps, dtps, pgb, logf = parts
+        else:
+            length, rep, wall, ptps, dtps, logf = parts
+            pgb = ""
+        d = by_len.setdefault(length, {"wall_s": [], "prompt_tps": [], "decode_tps": [], "pool_gb": []})
         d["wall_s"].append(float(wall))
         if ptps: d["prompt_tps"].append(float(ptps))
         if dtps: d["decode_tps"].append(float(dtps))
+        if pgb: d["pool_gb"].append(float(pgb))
 
 def stats(vals):
     if not vals:
@@ -214,15 +217,16 @@ def stats(vals):
 
 summary = {"label": label, "results": {}}
 print(f"\n=== Benchmark Summary: {label} ===")
-print(f"{'Len':>7} | {'Prompt med (tok/s)':>18} | {'Decode med (tok/s)':>18} | {'Wall med (s)':>12}")
-print("-" * 64)
+print(f"{'Len':>7} | {'Prompt (tok/s)':>14} | {'Decode (tok/s)':>14} | {'Pool (GB/s)':>11} | {'Wall (s)':>8}")
+print("-" * 68)
 for length in sorted(by_len.keys(), key=int):
     r = {k: stats(v) for k, v in by_len[length].items()}
     summary["results"][length] = r
     p_s = f"{r['prompt_tps']['median']:.2f}" if r["prompt_tps"] else "N/A"
     d_s = f"{r['decode_tps']['median']:.2f}" if r["decode_tps"] else "N/A"
+    g_s = f"{r['pool_gb']['median']:.2f}" if r["pool_gb"] else "N/A"
     w_s = f"{r['wall_s']['median']:.2f}" if r["wall_s"] else "N/A"
-    print(f"{length:>7} | {p_s:>18} | {d_s:>18} | {w_s:>12}")
+    print(f"{length:>7} | {p_s:>14} | {d_s:>14} | {g_s:>11} | {w_s:>8}")
 
 with open(json_path, "w") as f:
     json.dump(summary, f, indent=2)
