@@ -49,10 +49,31 @@ if [[ "${TUNE_ONLY}" -eq 1 ]]; then
     exit 1
   fi
   echo "[sweep] compiling ${SRC} with ${ROCM_ROOT}/bin/hipcc"
-  "${ROCM_ROOT}/bin/hipcc" -O3 "${SRC}" -lhipblaslt -o "${OUT_BIN}"
-  echo "[sweep] running hipBLASLt tuner -> ${OUT_TXT}"
+  "${ROCM_ROOT}/bin/hipcc" -O3 "${SRC}" -lhipblaslt -lhipblas -o "${OUT_BIN}"
+  echo "[sweep] running hipBLASLt tuner (T=4096,8192,16384 across all gfx1201 shapes) -> ${OUT_TXT}"
+  CASE_ARGS=()
+  for T in 4096 8192 16384; do
+    CASE_ARGS+=(
+      --case "bf16,${T},1,2560,1"
+      --case "bf16,${T},4,10240,4"
+      --case "bf16,${T},48,2560,96"
+      --case "bf16,${T},128,2560,128"
+      --case "bf16,${T},320,10240,320"
+      --case "bf16,${T},512,2560,512"
+      --case "bf16,${T},2560,2560,2560"
+      --case "bf16,${T},10240,320,10240"
+      --case "bf16,${T},10240,2560,10240"
+      --case "f16,${T},512,2560,512"
+      --case "f16,${T},640,2560,640"
+      --case "f16,${T},2560,640,2560"
+      --case "f16,${T},2560,6144,2560"
+      --case "f16,${T},6144,2560,6144"
+      --case "f16,${T},10240,2560,10240"
+      --case "f16,${T},12288,2560,12288"
+    )
+  done
   LD_LIBRARY_PATH="${ROCM_ROOT}/lib:${ROCM_ROOT}/lib64:${LD_LIBRARY_PATH:-}" \
-    "${OUT_BIN}" > "${OUT_TXT}"
+    "${OUT_BIN}" "${CASE_ARGS[@]}" --tuning-out "${OUT_TXT}"
   echo "[sweep] DONE: set STRATA_HIPBLASLT_TUNING=${OUT_TXT}"
   exit 0
 fi
