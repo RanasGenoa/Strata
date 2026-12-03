@@ -68,7 +68,20 @@ if [[ -d "${ROCM_ROOT}" ]]; then
 fi
 
 cmake --preset "${PRESET}" -S "${ENGINE_DIR}" "${CMAKE_EXTRA_ARGS[@]}"
-cmake --build "${BUILD_DIR}" --parallel "${JOBS}"
+if [[ "${WITH_TESTS}" -eq 1 ]]; then
+  cmake --build "${BUILD_DIR}" --parallel "${JOBS}" --target \
+    strata \
+    iq_avx2_parity \
+    native_arithmetic_parity \
+    pool_determinism \
+    gfx12_extra_test \
+    hipblaslt_tuning_test \
+    tuning_header_arch_family_test \
+    arch_defaults_test \
+    iq_multi_parity
+else
+  cmake --build "${BUILD_DIR}" --parallel "${JOBS}" --target strata
+fi
 
 BIN_PATH="${BUILD_DIR}/strata"
 if [[ ! -x "${BIN_PATH}" ]]; then
