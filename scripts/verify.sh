@@ -21,6 +21,7 @@ TEST_BUILD_DIR="${TEST_BUILD_DIR:-${ENGINE_DIR}/build/hip-znver3-gfx1201-test}"
 PACK_DIR="${STRATA_PACK:-/home/takumi/exModels/packs/iq3_s}"
 NATIVE_GGUF="${STRATA_NATIVE:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}"
 PLE_GGUF="${STRATA_PLE_GGUF:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf}"
+MTP_DIR="${STRATA_MTP:-/home/takumi/exModels/mtp/rt}"
 EXPERT_PROFILE="${STRATA_EXPERT_PROFILE:-/home/takumi/Strata-v0220/data/expert-profile-learned.bin}"
 TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100400.txt}"
 
@@ -143,6 +144,11 @@ COMMON_ARGS=(
 )
 if [[ -f "${EXPERT_PROFILE}" ]]; then
   COMMON_ARGS+=(--expert-profile "${EXPERT_PROFILE}")
+fi
+if [[ -d "${MTP_DIR}" ]]; then
+  COMMON_ARGS+=(--mtp "${MTP_DIR}" --spec 4 --spec-min-p 0.5)
+else
+  COMMON_ARGS+=(--spec 2)
 fi
 
 # ------------------------------------------------------------------------------
