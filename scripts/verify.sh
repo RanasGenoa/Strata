@@ -118,6 +118,8 @@ export STRATA_HIP_WMMA="${STRATA_HIP_WMMA:-1}"
 export STRATA_PF_FUSED="${STRATA_PF_FUSED:-1}"
 export STRATA_RESIDENT_HEADROOM_GIB="${STRATA_RESIDENT_HEADROOM_GIB:-4}"
 export STRATA_L3_PF="${STRATA_L3_PF:-1}"
+# Disable dynamic CPU/GPU prefill split during deterministic parity checks (non-deterministic <=2304 tok)
+export STRATA_PREFILL_CPU_SHARE="${STRATA_PREFILL_CPU_SHARE:-0}"
 if [[ -f "${TUNING_FILE}" ]]; then
   export STRATA_HIPBLASLT_TUNING="${TUNING_FILE}"
 fi
@@ -186,15 +188,22 @@ for LEN in ${LENGTHS}; do
     continue
   fi
 
+  TOK_OUT="${OUT_DIR}/tokens_out_${LEN}.txt"
+  grep -E '^output[[:space:]]*:' "${STDOUT_LOG}" > "${TOK_OUT}" || cp "${STDOUT_LOG}" "${TOK_OUT}"
+
   if [[ "${RECORD_BASELINE}" -eq 1 ]]; then
-    echo "[verify] recorded golden baseline for len=${LEN} -> ${STDOUT_LOG}"
+    echo "[verify] recorded golden baseline for len=${LEN} -> ${TOK_OUT}"
   else
+    GOLD_TOK="${BASELINE_DIR}/tokens_out_${LEN}.txt"
     GOLD_OUT="${BASELINE_DIR}/out_${LEN}.txt"
     GOLD_HASH="${BASELINE_DIR}/hashes_${LEN}.txt"
-    if [[ ! -f "${GOLD_OUT}" ]]; then
+    if [[ ! -f "${GOLD_TOK}" && -f "${GOLD_OUT}" ]]; then
+      grep -E '^output[[:space:]]*:' "${GOLD_OUT}" > "${GOLD_TOK}" || cp "${GOLD_OUT}" "${GOLD_TOK}"
+    fi
+    if [[ ! -f "${GOLD_TOK}" ]]; then
       echo "[verify] WARNING: no golden baseline for len=${LEN}. Run: scripts/verify.sh --record-baseline" >&2
     else
-      if diff -u "${GOLD_OUT}" "${STDOUT_LOG}" > "${VERIFY_DIR}/current/diff_out_${LEN}.patch"; then
+      if diff -u "${GOLD_TOK}" "${TOK_OUT}" > "${VERIFY_DIR}/current/diff_out_${LEN}.patch"; then
         echo "[verify] PASS (len=${LEN}): exact token output match"
       else
         echo "[verify] FAIL (len=${LEN}): token output mismatch (see ${VERIFY_DIR}/current/diff_out_${LEN}.patch)" >&2
