@@ -22,7 +22,7 @@ PACK_DIR="${STRATA_PACK:-/home/takumi/exModels/packs/iq3_s}"
 NATIVE_GGUF="${STRATA_NATIVE:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}"
 PLE_GGUF="${STRATA_PLE_GGUF:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf}"
 EXPERT_PROFILE="${STRATA_EXPERT_PROFILE:-/home/takumi/Strata-v0220/data/expert-profile-learned.bin}"
-TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100500.txt}"
+TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100400.txt}"
 
 VERIFY_DIR="${STRATA_VERIFY_DIR:-${ROOT_DIR}/bench/results/znver3_gfx1201/verify}"
 BASELINE_DIR="${VERIFY_DIR}/golden"

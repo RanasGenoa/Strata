@@ -68,7 +68,7 @@ if [[ -d "${ROCM_ROOT}" ]]; then
 fi
 
 cmake --preset "${PRESET}" -S "${ENGINE_DIR}" "${CMAKE_EXTRA_ARGS[@]}"
-cmake --build --preset "${PRESET}" --parallel "${JOBS}"
+cmake --build "${BUILD_DIR}" --parallel "${JOBS}"
 
 BIN_PATH="${BUILD_DIR}/strata"
 if [[ ! -x "${BIN_PATH}" ]]; then
