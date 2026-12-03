@@ -56,6 +56,24 @@ endif()
 if(STRATA_ISA_FLOOR AND STRATA_PORTABLE)
   message(FATAL_ERROR "STRATA_ISA_FLOOR (an older-CPU build) and STRATA_PORTABLE (the AVX2 release build) exclude each other")
 endif()
+# Single-host optimization for AMD Ryzen 7 5800X (znver3) + Radeon RX 9070 XT (gfx1201): opt-in, OFF by default
+# so upstream default builds stay byte-identical. Per-file ISA flags in cpu.cmake (avx1 / avx512) append after
+# directory compile options, so -march=znver3 applies to host/AVX2 code without breaking older-ISA or AVX-512 TUs.
+option(STRATA_ZNVER3_GFX1201_OPT "Single-host optimization for AMD Ryzen 7 5800X (znver3) + Radeon RX 9070 XT (gfx1201)" OFF)
+if(STRATA_ZNVER3_GFX1201_OPT)
+  if(STRATA_PORTABLE OR STRATA_ISA_FLOOR)
+    message(FATAL_ERROR "STRATA_ZNVER3_GFX1201_OPT excludes STRATA_PORTABLE and STRATA_ISA_FLOOR")
+  endif()
+  add_compile_definitions(STRATA_ZNVER3_GFX1201_OPT=1)
+  if(STRATA_CPU_X86 AND NOT MSVC)
+    add_compile_options(
+      $<$<COMPILE_LANGUAGE:CXX>:-march=znver3>
+      $<$<COMPILE_LANGUAGE:CXX>:-mtune=znver3>
+      $<$<COMPILE_LANGUAGE:C>:-march=znver3>
+      $<$<COMPILE_LANGUAGE:C>:-mtune=znver3>)
+  endif()
+  message(STATUS "Strata: single-host znver3 + gfx1201 optimization enabled (STRATA_ZNVER3_GFX1201_OPT=ON)")
+endif()
 if(STRATA_PORTABLE AND MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()

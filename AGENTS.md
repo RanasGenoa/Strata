@@ -97,3 +97,17 @@ follow it whether a person or an agent writes the text. The short version:
   [docs/COMMUNITY_BENCHMARKS.md](docs/COMMUNITY_BENCHMARKS.md), compare against a same-day run of the build you are
   testing, and say what you did not test.
 - Open test requests and the hardware that is wanted are listed in [docs/TEST_REQUESTS.md](docs/TEST_REQUESTS.md).
+
+## Single-Host Optimization Loop (`znver3` + `gfx1201` + `IQ3_S`)
+
+For single-machine kernel optimization on `x570-meg-linux` (Ryzen 7 5800X + RX 9070 XT), follow
+**[docs/OPTIMIZATION_ZNVER3_GFX1201.md](docs/OPTIMIZATION_ZNVER3_GFX1201.md)** and these strict harness rules:
+
+- **Read-Only Harness**: Never edit `scripts/build.sh`, `scripts/verify.sh`, or `scripts/bench.sh` during an optimization
+  loop. Treat them as the fixed grading harness.
+- **Loop Discipline**: `1 hypothesis -> 1 kernel edit -> scripts/build.sh -> scripts/verify.sh -> scripts/bench.sh --compare <baseline.json>`.
+- **Acceptance Gate**: Keep a change only if `scripts/verify.sh` passes at all sequence lengths (`128`, `2048`, `16384`,
+  `temperature=0`, `--prompt-cache 0`) and `scripts/bench.sh --compare` achieves **>= +1.0% median gain** without
+  regressing other lengths; otherwise discard the edit.
+- **No Overfitting**: Never hardcode prompt length, KV cache length, or batch size. Keep upstream default builds
+  byte-identical by gating single-host changes behind `STRATA_ZNVER3_GFX1201_OPT` or opt-in runtime flags.

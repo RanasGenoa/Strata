@@ -189,6 +189,21 @@ int prefetch_distance() {
     return d;
 }
 
+// Bit-exact multi-accumulator unrolling for NT=1/2 in row_dot (breaks the 8-deep serial madd+add chain on znver3).
+// Defaults ON when built with STRATA_ZNVER3_GFX1201_OPT=ON, OFF otherwise; STRATA_IQ256_UNROLL_ACC=0/1 overrides for A/B.
+bool iq256_unroll_acc_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_IQ256_UNROLL_ACC");
+        if (v != nullptr && v[0] != '\0') return std::atoi(v) != 0;
+#if defined(STRATA_ZNVER3_GFX1201_OPT)
+        return true;
+#else
+        return false;
+#endif
+    }();
+    return on;
+}
+
 inline void rows_ahead(const uint8_t* blk, int pf) {
     if (pf <= 0) return;
     _mm_prefetch((const char*) blk + pf, _MM_HINT_T0);

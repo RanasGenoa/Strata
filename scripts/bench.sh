@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# IMMUTABLE HARNESS (READ-ONLY during agent optimization loops)
+# scripts/bench.sh — Fixed median benchmark harness (+1.0% acceptance threshold)
+#   - Enforces --prompt-cache 0, --greedy --temperature 0
+#   - Captures STRATA_DECODE_TIMING=1 and STRATA_VERIFY_PROFILE=1
+#   - Measures multiple sequence lengths (128, 2048, 16384), reports median & IQR
+# ==============================================================================
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENGINE_DIR="${ROOT_DIR}/engine"
+
+ROCM_ROOT="${ROCM_ROOT:-/opt/rocm-7.13.0-therock/install}"
+export LD_LIBRARY_PATH="${ROCM_ROOT}/lib:${ROCM_ROOT}/lib64:${LD_LIBRARY_PATH:-}"
+
+STRATA_BIN="${STRATA_BIN:-${ENGINE_DIR}/build/hip-znver3-gfx1201/strata}"
+PACK_DIR="${STRATA_PACK:-/home/takumi/exModels/packs/iq3_s}"
+NATIVE_GGUF="${STRATA_NATIVE:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}"
+PLE_GGUF="${STRATA_PLE_GGUF:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf}"
+MTP_DIR="${STRATA_MTP:-/home/takumi/exModels/mtp/rt}"
+EXPERT_PROFILE="${STRATA_EXPERT_PROFILE:-/home/takumi/Strata-v0220/data/expert-profile-learned.bin}"
+CVEC_FILE="${STRATA_CVEC:-}"
+TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100500.txt}"
+
+RESULTS_ROOT="${STRATA_BENCH_DIR:-${ROOT_DIR}/bench/results/znver3_gfx1201}"
+LENGTHS="${STRATA_BENCH_LENGTHS:-128 2048 16384}"
+REPS="${STRATA_BENCH_REPS:-5}"
+WARMUP="${STRATA_BENCH_WARMUP:-1}"
+MAX_NEW="${STRATA_BENCH_MAX_NEW:-128}"
+LABEL="${STRATA_BENCH_LABEL:-run_$(date +%Y%m%d_%H%M%S)}"
+COMPARE_JSON=""
+MIN_GAIN_PCT="${STRATA_MIN_GAIN_PCT:-1.0}"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/bench.sh [--label NAME] [--reps N] [--lengths "128 2048 16384"] [--compare BASELINE.json]
+
+Runs warm-up + N timed iterations per prompt length with --prompt-cache 0,
+STRATA_DECODE_TIMING=1, STRATA_VERIFY_PROFILE=1, and computes median tok/s.
+With --compare, checks whether median gain meets the +1.0% acceptance threshold.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --label) LABEL="$2"; shift 2 ;;
+    --reps) REPS="$2"; shift 2 ;;
+    --lengths) LENGTHS="$2"; shift 2 ;;
+    --max-new) MAX_NEW="$2"; shift 2 ;;
+    --compare) COMPARE_JSON="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [[ ! -x "${STRATA_BIN}" ]]; then
+  echo "[bench] ERROR: strata binary not found at ${STRATA_BIN}" >&2
+  exit 1
+fi
+if [[ ! -f "${NATIVE_GGUF}" || ! -f "${PLE_GGUF}" || ! -d "${PACK_DIR}" ]]; then
+  echo "[bench] ERROR: model files missing (PACK=${PACK_DIR}, NATIVE=${NATIVE_GGUF}, PLE=${PLE_GGUF})" >&2
+  exit 1
+fi
+
+RUN_DIR="${RESULTS_ROOT}/${LABEL}"
+PROMPT_DIR="${RESULTS_ROOT}/prompts"
+mkdir -p "${RUN_DIR}" "${PROMPT_DIR}"
+
+# Production env defaults (respect caller overrides for A/B sweeps)
+export STRATA_RESIDENT_PIN="${STRATA_RESIDENT_PIN:-1}"
+export STRATA_EXCHANGE_ROTATE="${STRATA_EXCHANGE_ROTATE:-1}"
+export STRATA_HIP_WMMA="${STRATA_HIP_WMMA:-1}"
+export STRATA_PF_FUSED="${STRATA_PF_FUSED:-1}"
+export STRATA_RESIDENT_HEADROOM_GIB="${STRATA_RESIDENT_HEADROOM_GIB:-4}"
+export STRATA_ROUTE_TAIL_SKIP="${STRATA_ROUTE_TAIL_SKIP:-7}"
+export STRATA_L3_PF="${STRATA_L3_PF:-1}"
+export STRATA_DECODE_TIMING="${STRATA_DECODE_TIMING:-1}"
+export STRATA_VERIFY_PROFILE="${STRATA_VERIFY_PROFILE:-1}"
+if [[ -f "${TUNING_FILE}" ]]; then
+  export STRATA_HIPBLASLT_TUNING="${TUNING_FILE}"
+fi
+
+COMMON_ARGS=(
+  --pack "${PACK_DIR}"
+  --native "${NATIVE_GGUF}"
+  --ple-gguf "${PLE_GGUF}"
+  --max-context 262144
+  --kv-resident 32768
+  --kv int8
+  --vram-reserve-mib 768
+  --resident-experts
+  --expert-cache auto
+  --prefill auto
+  --adapt-async 1
+  --adapt-swaps 96
+  --host-core sibling
+  --aux-cpus auto
+  --greedy
+  --temperature 0
+  --prompt-cache 0
+  --stats
+  --max-new "${MAX_NEW}"
+)
+if [[ -f "${EXPERT_PROFILE}" ]]; then
+  COMMON_ARGS+=(--expert-profile "${EXPERT_PROFILE}")
+fi
+if [[ -d "${MTP_DIR}" ]]; then
+  COMMON_ARGS+=(--mtp "${MTP_DIR}" --spec 4 --spec-min-p 0.5)
+fi
+if [[ -n "${CVEC_FILE}" && -f "${CVEC_FILE}" ]]; then
+  COMMON_ARGS+=(--control-vector-scaled "${CVEC_FILE}:1.0" --control-vector-layer-range 4 44 --cvec-mode project --cvec-dir per-layer)
+fi
+
+generate_prompt_tokens() {
+  local len="$1"
+  local out="$2"
+  [[ -f "${out}" ]] && return 0
+  python3 - "$len" "$out" <<'PY'
+import sys
+n = int(sys.argv[1])
+out_path = sys.argv[2]
+x = 0x9E3779B97F4A7C15 ^ (n * 0x517CC1B727220A95)
+toks = []
+for _ in range(n):
+    x ^= (x << 13) & 0xFFFFFFFFFFFFFFFF
+    x ^= (x >> 7)
+    x ^= (x << 17) & 0xFFFFFFFFFFFFFFFF
+    toks.append(str(1000 + (x % 119000)))
+with open(out_path, "w") as f:
+    f.write(",".join(toks) + "\n")
+PY
+}
+
+RAW_TSV="${RUN_DIR}/raw.tsv"
+printf "length\trep\twall_s\tprompt_tps\tdecode_tps\tlog_file\n" > "${RAW_TSV}"
+
+for LEN in ${LENGTHS}; do
+  PROMPT_FILE="${PROMPT_DIR}/tokens_${LEN}.txt"
+  generate_prompt_tokens "${LEN}" "${PROMPT_FILE}"
+
+  TOTAL=$((WARMUP + REPS))
+  for ((i = 1; i <= TOTAL; i++)); do
+    TAG="rep${i}"
+    if [[ "${i}" -le "${WARMUP}" ]]; then
+      TAG="warmup${i}"
+    fi
+    LOG_FILE="${RUN_DIR}/len${LEN}_${TAG}.log"
+    echo "[bench] label=${LABEL} len=${LEN} ${TAG}/${TOTAL} ..."
+    T0=$(python3 -c 'import time; print(time.perf_counter())')
+    "${STRATA_BIN}" "${COMMON_ARGS[@]}" --tokens-file "${PROMPT_FILE}" > "${LOG_FILE}" 2>&1
+    T1=$(python3 -c 'import time; print(time.perf_counter())')
+
+    if [[ "${i}" -gt "${WARMUP}" ]]; then
+      python3 - "${LEN}" "$((i - WARMUP))" "${T0}" "${T1}" "${LOG_FILE}" "${RAW_TSV}" <<'PY'
+import re, sys
+length, rep, t0, t1, log_path, tsv_path = sys.argv[1:]
+wall = float(t1) - float(t0)
+text = open(log_path, errors="replace").read()
+
+# Parse prompt & decode tok/s from Strata generate/stats output
+prompt_tps = ""
+decode_tps = ""
+m_p = re.search(r"(?:prefill|prompt)[^0-9\n]*([0-9]+(?:\.[0-9]+)?)\s*tok/s", text, re.I)
+if m_p:
+    prompt_tps = m_p.group(1)
+m_d = re.findall(r"(?:decode|generated|generation|overall)[^0-9\n]*([0-9]+(?:\.[0-9]+)?)\s*tok/s", text, re.I)
+if m_d:
+    decode_tps = m_d[-1]
+elif not decode_tps:
+    all_tps = re.findall(r"([0-9]+(?:\.[0-9]+)?)\s*tok/s", text)
+    if len(all_tps) >= 2:
+        prompt_tps = prompt_tps or all_tps[0]
+        decode_tps = all_tps[-1]
+    elif len(all_tps) == 1:
+        decode_tps = all_tps[0]
+
+with open(tsv_path, "a") as f:
+    f.write(f"{length}\t{rep}\t{wall:.4f}\t{prompt_tps}\t{decode_tps}\t{log_path}\n")
+PY
+    fi
+  done
+done
+
+SUMMARY_JSON="${RUN_DIR}/summary.json"
+python3 - "${RAW_TSV}" "${SUMMARY_JSON}" "${LABEL}" "${COMPARE_JSON}" "${MIN_GAIN_PCT}" <<'PY'
+import json, statistics, sys
+tsv_path, json_path, label, cmp_path, min_gain = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5])
+by_len = {}
+with open(tsv_path) as f:
+    next(f)
+    for line in f:
+        length, rep, wall, ptps, dtps, logf = line.rstrip("\n").split("\t")
+        d = by_len.setdefault(length, {"wall_s": [], "prompt_tps": [], "decode_tps": []})
+        d["wall_s"].append(float(wall))
+        if ptps: d["prompt_tps"].append(float(ptps))
+        if dtps: d["decode_tps"].append(float(dtps))
+
+def stats(vals):
+    if not vals:
+        return None
+    s = sorted(vals)
+    med = statistics.median(s)
+    q1 = s[len(s)//4]
+    q3 = s[(3*len(s))//4]
+    return {"median": round(med, 3), "min": round(s[0], 3), "max": round(s[-1], 3), "iqr": round(q3 - q1, 3), "n": len(s)}
+
+summary = {"label": label, "results": {}}
+print(f"\n=== Benchmark Summary: {label} ===")
+print(f"{'Len':>7} | {'Prompt med (tok/s)':>18} | {'Decode med (tok/s)':>18} | {'Wall med (s)':>12}")
+print("-" * 64)
+for length in sorted(by_len.keys(), key=int):
+    r = {k: stats(v) for k, v in by_len[length].items()}
+    summary["results"][length] = r
+    p_s = f"{r['prompt_tps']['median']:.2f}" if r["prompt_tps"] else "N/A"
+    d_s = f"{r['decode_tps']['median']:.2f}" if r["decode_tps"] else "N/A"
+    w_s = f"{r['wall_s']['median']:.2f}" if r["wall_s"] else "N/A"
+    print(f"{length:>7} | {p_s:>18} | {d_s:>18} | {w_s:>12}")
+
+with open(json_path, "w") as f:
+    json.dump(summary, f, indent=2)
+print(f"\nSaved: {json_path}")
+
+if cmp_path:
+    base = json.load(open(cmp_path))
+    print(f"\n=== Comparison vs {base.get('label', cmp_path)} (threshold: +{min_gain:.1f}%) ===")
+    any_accept = False
+    any_regress = False
+    for length in sorted(summary["results"].keys(), key=int):
+        if length not in base.get("results", {}):
+            continue
+        cur_r = summary["results"][length]
+        bas_r = base["results"][length]
+        for metric in ("prompt_tps", "decode_tps"):
+            if cur_r.get(metric) and bas_r.get(metric):
+                c = cur_r[metric]["median"]
+                b = bas_r[metric]["median"]
+                pct = ((c - b) / b) * 100.0 if b > 0 else 0.0
+                verdict = "ACCEPT" if pct >= min_gain else ("REGRESS" if pct <= -min_gain else "NOISE")
+                if verdict == "ACCEPT": any_accept = True
+                if verdict == "REGRESS": any_regress = True
+                print(f"  len={length:>5} {metric:<10}: {b:8.2f} -> {c:8.2f} ({pct:+6.2f}%) [{verdict}]")
+    if any_regress:
+        print("VERDICT: REJECT (regression detected)")
+        sys.exit(2)
+    elif any_accept:
+        print("VERDICT: ACCEPT (>= +1.0% median gain)")
+    else:
+        print("VERDICT: DISCARD (< +1.0% median gain)")
+PY

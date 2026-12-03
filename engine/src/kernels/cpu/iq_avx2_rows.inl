@@ -78,7 +78,7 @@ void gu_ggml_one(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const
     }
 }
 
-template <int TY, int NT, bool EX = false> STRATA_ROWS_FN
+template <int TY, int NT, bool EX = false, bool MultiAcc = EX> STRATA_ROWS_FN
 inline void row_dot(const uint8_t* row, int nblocks, const block_q8_K* const* y, float* res) {
     const int pf = prefetch_distance();
     __m256 accf[NT];
@@ -86,9 +86,9 @@ inline void row_dot(const uint8_t* row, int nblocks, const block_q8_K* const* y,
     for (int i = 0; i < nblocks; ++i) {
         const uint8_t* blk = row + (size_t) i * Fmt32<TY>::bytes;
         rows_ahead(blk, pf);
-        // EX: independent integer accumulators a token (A of them) cut the dependent madd+add chain from eight steps to 8/A -
-        // few tokens have too little else in flight to hide it (integer sums, the same bits)
-        constexpr int A = EX ? (NT == 1 ? 4 : NT == 2 ? 2 : 1) : 1;
+        // MultiAcc: independent integer accumulators a token (A of them) cut the dependent madd+add chain from eight steps to 8/A -
+        // few tokens have too little else in flight to hide it (32-bit integer sums are associative/commutative, so bit-exact)
+        constexpr int A = MultiAcc ? (NT == 1 ? 4 : NT == 2 ? 2 : 1) : 1;
         __m256i acci[NT][A];
         for (int t = 0; t < NT; ++t)
             for (int a = 0; a < A; ++a) acci[t][a] = _mm256_setzero_si256();
@@ -322,6 +322,16 @@ void gu_rows(const uint8_t* blob, size_t gu_row, size_t up_off, int n, const voi
         }
     }
     float g[NT], u[NT];
+    if constexpr (!EX && (NT == 1 || NT == 2) && TY != 29 && TY != 17) {
+        if (iq256_unroll_acc_on()) {
+            for (int r = r0; r < r1; ++r) {
+                row_dot<TY, NT, EX, true>(blob + (size_t) r * gu_row, nb, y, g);
+                row_dot<TY, NT, EX, true>(blob + up_off + (size_t) r * gu_row, nb, y, u);
+                for (int t = 0; t < NT; ++t) ff[t][r] = (g[t] / (1.f + std::exp(-g[t]))) * u[t];
+            }
+            return;
+        }
+    }
     for (int r = r0; r < r1; ++r) {
         row_dot_any<TY, NT, EX>(blob + (size_t) r * gu_row, nb, y, g, aux);
         row_dot_any<TY, NT, EX>(blob + up_off + (size_t) r * gu_row, nb, y, u, aux);
@@ -344,6 +354,15 @@ void dot_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act,
         }
     }
     float res[NT];
+    if constexpr (!EX && (NT == 1 || NT == 2) && TY != 29 && TY != 17) {
+        if (iq256_unroll_acc_on()) {
+            for (int r = r0; r < r1; ++r) {
+                row_dot<TY, NT, EX, true>(w + (size_t) r * row_bytes, nb, y, res);
+                for (int t = 0; t < NT; ++t) out[t][r] = res[t];
+            }
+            return;
+        }
+    }
     for (int r = r0; r < r1; ++r) {
         row_dot_any<TY, NT, EX>(w + (size_t) r * row_bytes, nb, y, res, aux);
         for (int t = 0; t < NT; ++t) out[t][r] = res[t];

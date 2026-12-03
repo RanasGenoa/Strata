@@ -53,13 +53,44 @@
         "STRATA_PORTABLE": "ON",
         "CMAKE_HIP_ARCHITECTURES": "gfx1100;gfx1201"
       }
+    },
+    {
+      "name": "hip-znver3-gfx1201",
+      "displayName": "HIP single-host build (Ryzen 7 5800X znver3 + RX 9070 XT gfx1201, IQ3_S)",
+      "description": "Single-machine optimized HIP build targeting only gfx1201 and znver3 with Q6K/Inkling disabled for faster iteration.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "STRATA_ENABLE_HIP": "ON",
+        "STRATA_ENABLE_CUDA": "OFF",
+        "STRATA_BUILD_TESTS": "OFF",
+        "STRATA_NATIVE_EXPERTS": "ON",
+        "STRATA_OWN_CPU_QUANT": "ON",
+        "STRATA_PORTABLE": "OFF",
+        "STRATA_ZNVER3_GFX1201_OPT": "ON",
+        "STRATA_Q6K_EXPERTS": "OFF",
+        "STRATA_BUILD_INKLING": "OFF",
+        "CMAKE_HIP_ARCHITECTURES": "gfx1201"
+      }
+    },
+    {
+      "name": "hip-znver3-gfx1201-test",
+      "displayName": "HIP single-host test build (znver3 + gfx1201 with unit/parity tests)",
+      "description": "As hip-znver3-gfx1201 plus STRATA_BUILD_TESTS=ON for verify.sh parity checks.",
+      "inherits": "hip-znver3-gfx1201",
+      "cacheVariables": {
+        "STRATA_BUILD_TESTS": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "cpu-check", "configurePreset": "cpu-check", "jobs": 0 },
     { "name": "cpu-check-native", "configurePreset": "cpu-check-native", "jobs": 0 },
     { "name": "cuda-compile", "configurePreset": "cuda-compile", "targets": ["strata"], "jobs": 0 },
-    { "name": "hip-compile", "configurePreset": "hip-compile", "targets": ["strata"], "jobs": 0 }
+    { "name": "hip-compile", "configurePreset": "hip-compile", "targets": ["strata"], "jobs": 0 },
+    { "name": "hip-znver3-gfx1201", "configurePreset": "hip-znver3-gfx1201", "targets": ["strata"], "jobs": 0 },
+    { "name": "hip-znver3-gfx1201-test", "configurePreset": "hip-znver3-gfx1201-test", "jobs": 0 }
   ],
   "testPresets": [
     {
