@@ -24,7 +24,8 @@ Modes:
   (default)         Runs baseline + candidate flag sweeps via scripts/bench.sh and
                     compares each candidate against baseline (+1.0% threshold).
   --tune-hipblaslt  Compiles and runs terminal/tools/hip/tune_hipblaslt.cpp for
-                    ROCm 7.13.0 on gfx1201 to generate an exact tuning table.
+                    ROCm 7.13.0 (runtime 100400) on gfx1201 to generate an exact
+                    tuning table at terminal/tools/hip/gfx1201-hipblaslt-100400.txt.
 EOF
 }
 
@@ -42,7 +43,7 @@ done
 if [[ "${TUNE_ONLY}" -eq 1 ]]; then
   SRC="${ROOT_DIR}/terminal/tools/hip/tune_hipblaslt.cpp"
   OUT_BIN="/tmp/tune_hipblaslt_gfx1201"
-  OUT_TXT="${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-rocm713.txt"
+  OUT_TXT="${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100400.txt"
   if [[ ! -f "${SRC}" ]]; then
     echo "[sweep] ERROR: ${SRC} not found" >&2
     exit 1
@@ -72,28 +73,41 @@ run_candidate() {
   env "$@" "${BENCH_SH}" --label "${name}" --reps "${REPS}" --lengths "${LENGTHS}" --compare "${BASE_JSON}" || true
 }
 
-# Candidate 1: CPU AVX2 multi-accumulator A/B (verifies STRATA_ZNVER3_GFX1201_OPT CPU gain)
+# --- CPU / Host Pool A/B ---
+# Verify STRATA_ZNVER3_GFX1201_OPT AVX2 multi-accumulator gain
 run_candidate "01_cpu_unroll_acc_off" STRATA_IQ256_UNROLL_ACC=0
-
-# Candidate 2: CPU IQ prefetch distance sweep for Zen 3 (32MB shared L3)
+# Zen 3 (32MB shared L3) prefetch distance & pool spin-wait
 run_candidate "02_cpu_prefetch_1024" STRATA_IQ_PREFETCH=1024
 run_candidate "03_cpu_prefetch_4096" STRATA_IQ_PREFETCH=4096
-
-# Candidate 3: CPU pool spin-wait (reduce wake-up jitter on 8C/16T single CCD)
 run_candidate "04_pool_spin_500us" STRATA_POOL_SPIN_US=500
 
-# Candidate 4: RDNA4 gfx1201 fused HC upmix WMMA (newly enabled in kernels.cu)
+# --- GPU Prefill A/B (RDNA4 gfx1201) ---
+# Fused HC upmix WMMA (newly enabled for gfx1201 in prefill/kernels.cu)
 run_candidate "05_gpu_hc_upmix_on" STRATA_HC_UPMIX=1
-
-# Candidate 5: Force chunked WMMA GDN for all chunks >= 64 (vs default >= 30000 on gfx12)
+# Force chunked WMMA GDN for chunks >= 64 (default auto threshold is 30000, unreachable at 16384 chunk cap)
 run_candidate "06_gpu_gdn_chunked_on" STRATA_GDN_CHUNKED=1
-
-# Candidate 6: Prompt GEMM & Attention fast paths
+# Prompt GEMM & Attention fast paths
 run_candidate "07_gpu_pf_gemm_on" STRATA_PF_GEMM=1
 run_candidate "08_gpu_pa_fast_on" STRATA_PA_FAST=1
 
-# Candidate 7: Adaptive swap overlap
-run_candidate "09_adapt_overlap_on" STRATA_ADAPT_OVERLAP=1
+# --- GPU Decode / EXPDEC A/B (from live Strata-v0220 log findings) ---
+# Verify newly added IQ4_XS (type 23) gate/up EXPDEC coverage
+run_candidate "09_expdec_gu23_off" STRATA_EXPDEC_GU23=0
+# Enable EXPDEC for down projections: Q2_0 (42) and IQ4_NL (20)
+run_candidate "10_expdec_down_q20" STRATA_EXPDEC_DOWN=1
+run_candidate "11_expdec_down_q20_iq4nl" STRATA_EXPDEC_DOWN=1 STRATA_EXPDEC_D20=1
+# Fused gate/up + SwiGLU + q8_1 kernel (default off on HIP; test on gfx1201)
+run_candidate "12_gpu_gu_swiglu_on" STRATA_GU_SWIGLU=1
+
+# --- PCIe / Expert Split & KV Compression A/B ---
+# Live log showed auto pcie_frac = 0.40 (28.7 GB/s PCIe vs 25.9 GB/s CPU pool); sweep around 0.40
+run_candidate "13_pcie_frac_035" STRATA_EXTRA_ARGS="--pcie-frac 0.35"
+run_candidate "14_pcie_frac_040" STRATA_EXTRA_ARGS="--pcie-frac 0.40"
+run_candidate "15_pcie_frac_045" STRATA_EXTRA_ARGS="--pcie-frac 0.45"
+# Adaptive swap overlap
+run_candidate "16_adapt_overlap_on" STRATA_ADAPT_OVERLAP=1
+# KV k8v4 (halves V-cache bandwidth & doubles VRAM KV capacity for long context; check quality separately)
+run_candidate "17_kv_k8v4" STRATA_KV_MODE=k8v4
 
 echo ""
 echo "[sweep] All candidates finished. Summaries stored in: ${RESULTS_DIR}"

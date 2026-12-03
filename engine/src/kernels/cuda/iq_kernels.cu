@@ -1335,6 +1335,18 @@ template<> struct Split<23> {   // IQ4_XS
         const float d = r.dw * __low2float(bq8_1[iqs / 4].ds);
         return d * sumi;
     }
+    // `apply` with the q8_1 block already in registers (u = its 8 words, d8 = __low2float(ds)); bit-exact with `apply`.
+    __device__ static float apply_u(const W& r, const int (&u)[8], float d8) {
+        int sumi = 0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            sumi = ggml_cuda_dp4a(r.v[j].x, u[j + 0], sumi);
+            sumi = ggml_cuda_dp4a(r.v[j].y, u[j + 4], sumi);
+        }
+        sumi *= r.ls - 32;
+        const float d = r.dw * d8;
+        return d * sumi;
+    }
 };
 template<> inline constexpr bool kSplit<42> = true;
 template<> struct Split<42> {   // Q2_0
@@ -2680,6 +2692,9 @@ template<> struct EdGrid<21> { static constexpr int words = 1024;
         for (int i = tid; i < 512; i += 256) s[i] = iq3s_grid[i];
         stage_iq3s_masks(s, tid, 256);
     } };
+// IQ4_XS decodes via kvalues_iq4nl register permutes; no shared codebook table is needed.
+template<> struct EdGrid<23> { static constexpr int words = 4;
+    __device__ static void copy(uint32_t*, int) {} };
 
 // One entry's q8_1 row (XB blocks of 36 bytes, 4-byte aligned) into shared memory as entry c: the 8 words of block k
 // in planes (HALVES: s_u[(2 c + h) XB + k] = words 4h..4h+3, two 16-byte loads per call, conflict-free over 16
@@ -4375,8 +4390,20 @@ int g_expdec_minblk = env_int_or("STRATA_EXPDEC_MINBLK", 800);   // auto: the mo
 int expdec_r() { return g_expdec_r == 2 ? 2 : 1; }
 int expdec_dr() { return g_expdec_dr == 1 || g_expdec_dr == 2 ? g_expdec_dr : 4; }
 
+// Opt-in IQ4_XS (type 23) gate/up EXPDEC coverage (default ON under STRATA_ZNVER3_GFX1201_OPT, else STRATA_EXPDEC_GU23=1).
+int expdec_gu23_on() {
+    static const int on = [] {
+#ifdef STRATA_ZNVER3_GFX1201_OPT
+        return env_int_or("STRATA_EXPDEC_GU23", 1) != 0 ? 1 : 0;
+#else
+        return env_int_or("STRATA_EXPDEC_GU23", 0) != 0 ? 1 : 0;
+#endif
+    }();
+    return on;
+}
 bool expdec_gu_ok(const NativeExpertLayout& L) {
-    const bool fmt = L.gu_type == 16 || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22;
+    const bool fmt = L.gu_type == 16 || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 21 || L.gu_type == 22 ||
+                     (L.gu_type == 23 && expdec_gu23_on());
     return fmt && L.had_block == 0 && L.tail_off == 0 && L.n_embd == 32 * ED_XB && L.n_ff % 64 == 0 && L.n_ff > 0;
 }
 bool expdec_down_ok(const NativeExpertLayout& L) {
@@ -4461,6 +4488,7 @@ bool expdec_gu(const NativeExpertLayout& L, int64_t gy, int64_t cap_groups, cuda
         case 17: expdec_gu_t<17>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         case 18: expdec_gu_t<18>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         case 21: expdec_gu_t<21>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
+        case 23: expdec_gu_t<23>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
         default: expdec_gu_t<22>(gy, cap_groups, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up); break;
     }
     return true;

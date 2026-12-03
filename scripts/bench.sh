@@ -21,7 +21,9 @@ PLE_GGUF="${STRATA_PLE_GGUF:-/home/takumi/exModels/models/IQ3_S/Qwen3.8-Flash-Ne
 MTP_DIR="${STRATA_MTP:-/home/takumi/exModels/mtp/rt}"
 EXPERT_PROFILE="${STRATA_EXPERT_PROFILE:-/home/takumi/Strata-v0220/data/expert-profile-learned.bin}"
 CVEC_FILE="${STRATA_CVEC:-}"
-TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100500.txt}"
+TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100400.txt}"
+KV_MODE="${STRATA_KV_MODE:-int8}"
+EXTRA_ARGS_STR="${STRATA_EXTRA_ARGS:-}"
 
 RESULTS_ROOT="${STRATA_BENCH_DIR:-${ROOT_DIR}/bench/results/znver3_gfx1201}"
 LENGTHS="${STRATA_BENCH_LENGTHS:-128 2048 16384}"
@@ -87,7 +89,7 @@ COMMON_ARGS=(
   --ple-gguf "${PLE_GGUF}"
   --max-context 262144
   --kv-resident 32768
-  --kv int8
+  --kv "${KV_MODE}"
   --vram-reserve-mib 768
   --resident-experts
   --expert-cache auto
@@ -110,6 +112,11 @@ if [[ -d "${MTP_DIR}" ]]; then
 fi
 if [[ -n "${CVEC_FILE}" && -f "${CVEC_FILE}" ]]; then
   COMMON_ARGS+=(--control-vector-scaled "${CVEC_FILE}:1.0" --control-vector-layer-range 4 44 --cvec-mode project --cvec-dir per-layer)
+fi
+if [[ -n "${EXTRA_ARGS_STR}" ]]; then
+  # shellcheck disable=SC2206
+  EXTRA_ARGS_ARR=(${EXTRA_ARGS_STR})
+  COMMON_ARGS+=("${EXTRA_ARGS_ARR[@]}")
 fi
 
 generate_prompt_tokens() {
