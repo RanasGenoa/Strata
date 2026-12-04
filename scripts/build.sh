@@ -25,9 +25,11 @@ JOBS="${STRATA_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || ech
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build.sh [--with-tests] [--clean] [--preset NAME]
+Usage: scripts/build.sh [--q4-lite] [--with-tests] [--clean] [--preset NAME]
 
 Builds the single-host znver3 + gfx1201 Strata HIP engine.
+  --q4-lite      Build Qwen4-35B-A3B (q4_lite geometry) into engine/build/hip-znver3-gfx1201-q4-lite/strata
+  --with-tests   Build release + parity unit test targets (hip-znver3-gfx1201-test)
 Environment overrides:
   ROCM_ROOT      ROCm install prefix (default: /opt/rocm-7.13.0-therock/install)
   HIP_CXX        HIP compiler path (default: $ROCM_ROOT/llvm/bin/clang++)
@@ -38,6 +40,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --q4-lite) PRESET="hip-znver3-gfx1201-q4-lite"; shift ;;
     --with-tests) WITH_TESTS=1; PRESET="hip-znver3-gfx1201-test"; shift ;;
     --clean) CLEAN=1; shift ;;
     --preset) PRESET="$2"; shift 2 ;;

@@ -83,6 +83,16 @@
       "cacheVariables": {
         "STRATA_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "hip-znver3-gfx1201-q4-lite",
+      "displayName": "HIP single-host Qwen4-35B-A3B build (znver3 + gfx1201, q4_lite geometry)",
+      "description": "Single-machine optimized HIP build for Qwen4-35B-A3B (q4_lite geometry, Loop adapter + Q6K support enabled).",
+      "inherits": "hip-znver3-gfx1201",
+      "cacheVariables": {
+        "STRATA_GEOMETRY": "q4_lite",
+        "STRATA_Q6K_EXPERTS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -91,7 +101,8 @@
     { "name": "cuda-compile", "configurePreset": "cuda-compile", "targets": ["strata"], "jobs": 0 },
     { "name": "hip-compile", "configurePreset": "hip-compile", "targets": ["strata"], "jobs": 0 },
     { "name": "hip-znver3-gfx1201", "configurePreset": "hip-znver3-gfx1201", "targets": ["strata"], "jobs": 0 },
-    { "name": "hip-znver3-gfx1201-test", "configurePreset": "hip-znver3-gfx1201-test", "jobs": 0 }
+    { "name": "hip-znver3-gfx1201-test", "configurePreset": "hip-znver3-gfx1201-test", "jobs": 0 },
+    { "name": "hip-znver3-gfx1201-q4-lite", "configurePreset": "hip-znver3-gfx1201-q4-lite", "targets": ["strata"], "jobs": 0 }
   ],
   "testPresets": [
     {
