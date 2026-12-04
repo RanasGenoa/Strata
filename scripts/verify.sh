@@ -84,6 +84,11 @@ if [[ ! -f "${NATIVE_GGUF}" || ! -f "${PLE_GGUF}" || ! -d "${PACK_DIR}" ]]; then
   echo "[verify] ERROR: model files missing (PACK=${PACK_DIR}, NATIVE=${NATIVE_GGUF}, PLE=${PLE_GGUF})" >&2
   exit 1
 fi
+if [[ "${STRATA_VERIFY_ALLOW_CONCURRENT:-0}" != "1" ]] && pgrep -x strata >/dev/null 2>&1; then
+  echo "[verify] ERROR: running 'strata' process detected (likely llama-swap.service)." >&2
+  echo "[verify] Stop llama-swap.service first to prevent OOM, or set STRATA_VERIFY_ALLOW_CONCURRENT=1." >&2
+  exit 1
+fi
 
 # ------------------------------------------------------------------------------
 # 2. Generate deterministic multi-length token prompts (128, 2048, 16384)

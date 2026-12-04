@@ -23,6 +23,11 @@ EXPERT_PROFILE="${STRATA_EXPERT_PROFILE:-${ROOT_DIR}/data/expert-profile-learned
 CVEC_FILE="${STRATA_CVEC:-}"
 TUNING_FILE="${STRATA_HIPBLASLT_TUNING:-${ROOT_DIR}/terminal/tools/hip/gfx1201-hipblaslt-100400.txt}"
 KV_MODE="${STRATA_KV_MODE:-int8}"
+VRAM_RESERVE_MIB="${STRATA_VRAM_RESERVE_MIB:-384}"
+SPEC_N="${STRATA_SPEC:-4}"
+SPEC_MIN_P="${STRATA_SPEC_MIN_P:-0.5}"
+PCIE_FRAC="${STRATA_PCIE_FRAC:-0.30}"
+ALLOW_CONCURRENT="${STRATA_BENCH_ALLOW_CONCURRENT:-0}"
 EXTRA_ARGS_STR="${STRATA_EXTRA_ARGS:-}"
 
 RESULTS_ROOT="${STRATA_BENCH_DIR:-${ROOT_DIR}/bench/results/znver3_gfx1201}"
@@ -64,10 +69,23 @@ if [[ ! -f "${NATIVE_GGUF}" || ! -f "${PLE_GGUF}" || ! -d "${PACK_DIR}" ]]; then
   echo "[bench] ERROR: model files missing (PACK=${PACK_DIR}, NATIVE=${NATIVE_GGUF}, PLE=${PLE_GGUF})" >&2
   exit 1
 fi
+if [[ "${ALLOW_CONCURRENT}" != "1" ]] && pgrep -x strata >/dev/null 2>&1; then
+  echo "[bench] ERROR: running 'strata' process detected (likely llama-swap.service)." >&2
+  echo "[bench] Stop llama-swap.service first to prevent OOM & benchmark noise, or set STRATA_BENCH_ALLOW_CONCURRENT=1." >&2
+  exit 1
+fi
 
 RUN_DIR="${RESULTS_ROOT}/${LABEL}"
 PROMPT_DIR="${RESULTS_ROOT}/prompts"
 mkdir -p "${RUN_DIR}" "${PROMPT_DIR}"
+{
+  echo "date=$(date -Iseconds)"
+  echo "pcie_frac=${PCIE_FRAC} vram_reserve_mib=${VRAM_RESERVE_MIB} spec=${SPEC_N} spec_min_p=${SPEC_MIN_P} kv=${KV_MODE}"
+  if [[ -f "${EXPERT_PROFILE}" ]]; then
+    echo "expert_profile=${EXPERT_PROFILE}"
+    sha256sum "${EXPERT_PROFILE}" 2>/dev/null || shasum -a 256 "${EXPERT_PROFILE}" 2>/dev/null || true
+  fi
+} > "${RUN_DIR}/env_snapshot.txt"
 
 # Production env defaults (respect caller overrides for A/B sweeps)
 export STRATA_RESIDENT_PIN="${STRATA_RESIDENT_PIN:-1}"
@@ -93,7 +111,8 @@ COMMON_ARGS=(
   --max-context 262144
   --kv-resident 32768
   --kv "${KV_MODE}"
-  --vram-reserve-mib 768
+  --vram-reserve-mib "${VRAM_RESERVE_MIB}"
+  --pcie-frac "${PCIE_FRAC}"
   --resident-experts
   --expert-cache auto
   --prefill auto
@@ -111,7 +130,7 @@ if [[ -f "${EXPERT_PROFILE}" ]]; then
   COMMON_ARGS+=(--expert-profile "${EXPERT_PROFILE}")
 fi
 if [[ -d "${MTP_DIR}" ]]; then
-  COMMON_ARGS+=(--mtp "${MTP_DIR}" --spec 4 --spec-min-p 0.5)
+  COMMON_ARGS+=(--mtp "${MTP_DIR}" --spec "${SPEC_N}" --spec-min-p "${SPEC_MIN_P}")
 fi
 if [[ -n "${CVEC_FILE}" && -f "${CVEC_FILE}" ]]; then
   COMMON_ARGS+=(--control-vector-scaled "${CVEC_FILE}:1.0" --control-vector-layer-range 4 44 --cvec-mode project --cvec-dir per-layer)
