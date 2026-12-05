@@ -170,6 +170,10 @@ if(STRATA_ENABLE_CUDA AND STRATA_ENABLE_HIP AND NOT STRATA_HIP_GFX906)
 endif()
 if(STRATA_ENABLE_HIP)
   include(cmake/hip_backend.cmake)
+  if(STRATA_ZNVER3_GFX1201_OPT AND NOT STRATA_GEOMETRY_FILE AND STRATA_GEOMETRY STREQUAL "q4_lite")
+    add_compile_definitions(STRATA_Q4_OPT=1)
+    message(STATUS "Strata: STRATA_Q4_OPT=1 enabled for single-host znver3 + gfx1201 q4_lite HIP build (STRATA_Q4_OPT=0 disables at runtime)")
+  endif()
 endif()
 # Tests are on by default when the build can run them.  What they need: their sources (src/**/*_test.cpp, tests/core,
 # bench/micro; a source drop without them has nothing to build) and the x86 CPU kernels, which most of the CPU suite drives

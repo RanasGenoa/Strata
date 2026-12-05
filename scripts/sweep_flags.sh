@@ -63,10 +63,11 @@ if [[ "${TUNE_ONLY}" -eq 1 ]]; then
   fi
   echo "[sweep] compiling ${SRC} with ${ROCM_ROOT}/bin/hipcc"
   "${ROCM_ROOT}/bin/hipcc" -O3 "${SRC}" -lhipblaslt -lhipblas -o "${OUT_BIN}"
-  echo "[sweep] running hipBLASLt tuner (T=4096,8192,16384 across all gfx1201 shapes) -> ${OUT_TXT}"
+  echo "[sweep] running hipBLASLt tuner (T=4096,8192,16384 across flash_next + q4_lite gfx1201 shapes) -> ${OUT_TXT}"
   CASE_ARGS=()
   for T in 4096 8192 16384; do
     CASE_ARGS+=(
+      # Qwen3.8-Flash-Next (flash_next: n_embd=2560, hc_lr=320, n_ff=640)
       --case "bf16,${T},1,2560,1"
       --case "bf16,${T},4,10240,4"
       --case "bf16,${T},48,2560,96"
@@ -83,6 +84,30 @@ if [[ "${TUNE_ONLY}" -eq 1 ]]; then
       --case "f16,${T},6144,2560,6144"
       --case "f16,${T},10240,2560,10240"
       --case "f16,${T},12288,2560,12288"
+      # Qwen4-35B-A3B (q4_lite: n_embd=2048, hc_lr=256, n_ff=512, ssm_v_heads=32)
+      --case "bf16,${T},1,2048,1"
+      --case "bf16,${T},4,8192,4"
+      --case "bf16,${T},32,2048,32"
+      --case "bf16,${T},32,2048,64"
+      --case "bf16,${T},128,2048,128"
+      --case "bf16,${T},256,2048,256"
+      --case "bf16,${T},256,8192,256"
+      --case "bf16,${T},512,2048,512"
+      --case "bf16,${T},2048,512,2048"
+      --case "bf16,${T},2048,2048,2048"
+      --case "bf16,${T},2048,4096,2048"
+      --case "bf16,${T},4096,2048,4096"
+      --case "bf16,${T},8192,256,8192"
+      --case "bf16,${T},8192,2048,8192"
+      --case "f16,${T},128,2048,128"
+      --case "f16,${T},256,2048,256"
+      --case "f16,${T},512,2048,512"
+      --case "f16,${T},1024,2048,1024"
+      --case "f16,${T},2048,512,2048"
+      --case "f16,${T},2048,2048,2048"
+      --case "f16,${T},2048,4096,2048"
+      --case "f16,${T},4096,2048,4096"
+      --case "f16,${T},8192,2048,8192"
     )
   done
   LD_LIBRARY_PATH="${ROCM_ROOT}/lib:${ROCM_ROOT}/lib64:${LD_LIBRARY_PATH:-}" \
